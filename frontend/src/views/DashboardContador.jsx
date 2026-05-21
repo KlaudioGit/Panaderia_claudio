@@ -8,7 +8,8 @@ const DashboardContador = () => {
     // Estados para las listas de datos
     const [materiasPrimas, setMateriasPrimas] = useState([]);
     const [productos, setProductos] = useState([]);
-    
+    const [metricas, setMetricas] = useState({ ingresos_hoy: 0, mermas_hoy: 0, turnos_activos: 0 });
+
     // Estados de UI
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
@@ -17,6 +18,20 @@ const DashboardContador = () => {
     // Estados para los formularios
     const [formMP, setFormMP] = useState({ nombre: '', unidad_medida: 'kg', costo_actual: '', stock_actual: '' });
     const [formProd, setFormProd] = useState({ nombre: '', precio_venta: '' });
+
+    // Cargar métricas del panel general
+    const fetchMetricas = async () => {
+        try {
+            const res = await api.get('/metricas/dashboard');
+            setMetricas(res.data);
+        } catch (err) {
+            // Las métricas son datos de soporte; un fallo no rompe el dashboard
+        }
+    };
+
+    useEffect(() => {
+        fetchMetricas();
+    }, []);
 
     // Cargar datos según la pestaña activa
     const fetchData = async () => {
@@ -144,17 +159,18 @@ const DashboardContador = () => {
                                         <span className="font-bold text-sm uppercase tracking-wider">Ingresos del Día</span>
                                         <TrendingUp className="w-5 h-5 text-emerald-400" />
                                     </div>
-                                    <div className="text-3xl font-black text-white blur-sm select-none opacity-50">
-                                        $ 0.00
+                                    <div className="text-3xl font-black text-emerald-400">
+                                        $ {metricas.ingresos_hoy.toFixed(2)}
                                     </div>
                                 </div>
                                 <div className="bg-slate-700/50 p-6 rounded-2xl border border-slate-600/50 flex flex-col justify-between h-32">
                                     <div className="flex justify-between items-start text-slate-400">
-                                        <span className="font-bold text-sm uppercase tracking-wider">Mermas / Pérdidas</span>
+                                        <span className="font-bold text-sm uppercase tracking-wider">Mermas del Día</span>
                                         <TrendingDown className="w-5 h-5 text-red-400" />
                                     </div>
-                                    <div className="text-3xl font-black text-white blur-sm select-none opacity-50">
-                                        $ 0.00
+                                    <div className="flex items-end gap-2">
+                                        <span className="text-3xl font-black text-red-400">{metricas.mermas_hoy}</span>
+                                        <span className="text-slate-400 text-sm mb-1">unidades perdidas</span>
                                     </div>
                                 </div>
                                 <div className="bg-slate-700/50 p-6 rounded-2xl border border-slate-600/50 flex flex-col justify-between h-32">
@@ -162,8 +178,8 @@ const DashboardContador = () => {
                                         <span className="font-bold text-sm uppercase tracking-wider">Turnos Activos</span>
                                         <Activity className="w-5 h-5 text-indigo-400" />
                                     </div>
-                                    <div className="text-3xl font-black text-white blur-sm select-none opacity-50">
-                                        0
+                                    <div className="text-3xl font-black text-indigo-400">
+                                        {metricas.turnos_activos}
                                     </div>
                                 </div>
                             </div>

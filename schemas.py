@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from models import RolEnum
+from models import RolEnum, MetodoPagoEnum
 
 class UsuarioCreate(BaseModel):
     username: str
@@ -29,6 +29,7 @@ class DetalleVentaCreate(BaseModel):
 
 class VentaCreate(BaseModel):
     turno_id: int
+    metodo_pago: MetodoPagoEnum
     detalles: list[DetalleVentaCreate]
 
 class TurnoCierre(BaseModel):

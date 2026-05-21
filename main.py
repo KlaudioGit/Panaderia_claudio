@@ -42,11 +42,22 @@ def get_usuario_actual(token: str = Depends(oauth2_scheme), db: Session = Depend
             raise credentials_exception
     except JWTError:
         raise credentials_exception
-        
+
     usuario = db.query(models.Usuario).filter(models.Usuario.id == int(usuario_id)).first()
     if usuario is None:
         raise credentials_exception
     return usuario
+
+def require_roles(*allowed_roles: models.RolEnum):
+    def role_checker(usuario_actual: models.Usuario = Depends(get_usuario_actual)):
+        if usuario_actual.rol not in allowed_roles:
+            roles_str = ", ".join(r.value for r in allowed_roles)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Acceso denegado. Roles permitidos: {roles_str}"
+            )
+        return usuario_actual
+    return role_checker
 
 @app.get("/")
 def check_status():
@@ -71,7 +82,11 @@ def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depend
     return {"access_token": access_token, "token_type": "bearer"}
 
 @app.post("/usuarios/", status_code=status.HTTP_201_CREATED)
-def crear_usuario(usuario_in: schemas.UsuarioCreate, db: Session = Depends(get_db)):
+def crear_usuario(
+    usuario_in: schemas.UsuarioCreate,
+    db: Session = Depends(get_db),
+    _: models.Usuario = Depends(require_roles(models.RolEnum.ADMIN))
+):
     hashed_pwd = security.get_password_hash(usuario_in.password)
     nuevo_usuario = models.Usuario(username=usuario_in.username, rol=usuario_in.rol, hashed_password=hashed_pwd)
     db.add(nuevo_usuario)
@@ -137,9 +152,9 @@ def obtener_materias_primas(
 
 @app.post("/productos/", status_code=status.HTTP_201_CREATED, response_model=schemas.ProductoOut)
 def crear_producto(
-    producto_in: schemas.ProductoCreate, 
+    producto_in: schemas.ProductoCreate,
     db: Session = Depends(get_db),
-    usuario_actual: models.Usuario = Depends(get_usuario_actual)
+    usuario_actual: models.Usuario = Depends(require_roles(models.RolEnum.ADMIN, models.RolEnum.ENCARGADA))
 ):
     nuevo_producto = models.Producto(**producto_in.model_dump())
     db.add(nuevo_producto)
@@ -149,9 +164,9 @@ def crear_producto(
 
 @app.post("/ventas/", status_code=status.HTTP_201_CREATED)
 def registrar_venta(
-    venta_in: schemas.VentaCreate, 
+    venta_in: schemas.VentaCreate,
     db: Session = Depends(get_db),
-    usuario_actual: models.Usuario = Depends(get_usuario_actual)
+    usuario_actual: models.Usuario = Depends(require_roles(models.RolEnum.ADMIN, models.RolEnum.ENCARGADA, models.RolEnum.VENDEDORA))
 ):
     turno = db.query(models.Turno).filter(models.Turno.id == venta_in.turno_id).first()
     if not turno:
@@ -188,7 +203,7 @@ def registrar_venta(
         ))
         
     # Crear la venta
-    nueva_venta = models.Venta(turno_id=venta_in.turno_id, monto=monto_total)
+    nueva_venta = models.Venta(turno_id=venta_in.turno_id, monto=monto_total, metodo_pago=venta_in.metodo_pago)
     db.add(nueva_venta)
     db.flush() # Para obtener el ID de nueva_venta antes del commit final
     
@@ -202,8 +217,8 @@ def registrar_venta(
 
 @app.post("/turnos/{turno_id}/cerrar")
 def cerrar_turno(
-    turno_id: int, 
-    cierre_in: schemas.TurnoCierre, 
+    turno_id: int,
+    cierre_in: schemas.TurnoCierre,
     db: Session = Depends(get_db),
     usuario_actual: models.Usuario = Depends(get_usuario_actual)
 ):
@@ -212,6 +227,9 @@ def cerrar_turno(
         raise HTTPException(status_code=404, detail="Turno no encontrado.")
     if turno.estado == models.EstadoTurnoEnum.CERRADO:
         raise HTTPException(status_code=400, detail="El turno ya ha sido cerrado, no es posible arquear nuevamente.")
+
+    if usuario_actual.rol == models.RolEnum.VENDEDORA and turno.usuario_id != usuario_actual.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Solo puedes cerrar tu propio turno.")
         
     # Calcular el total de las ventas registradas internamente para este turno
     total_ventas = db.query(func.sum(models.Venta.monto)).filter(models.Venta.turno_id == turno.id).scalar() or 0.0
@@ -242,16 +260,16 @@ def cerrar_turno(
 @app.get("/arqueos/", response_model=list[schemas.ArqueoOut])
 def listar_arqueos(
     db: Session = Depends(get_db),
-    usuario_actual: models.Usuario = Depends(get_usuario_actual)
+    usuario_actual: models.Usuario = Depends(require_roles(models.RolEnum.ADMIN, models.RolEnum.ENCARGADA))
 ):
     arqueos = db.query(models.Arqueo).all()
     return arqueos
 
 @app.post("/materias-primas/", status_code=status.HTTP_201_CREATED)
 def crear_materia_prima(
-    mp_in: schemas.MateriaPrimaCreate, 
+    mp_in: schemas.MateriaPrimaCreate,
     db: Session = Depends(get_db),
-    usuario_actual: models.Usuario = Depends(get_usuario_actual)
+    usuario_actual: models.Usuario = Depends(require_roles(models.RolEnum.ADMIN, models.RolEnum.ENCARGADA))
 ):
     nueva_mp = models.MateriaPrima(**mp_in.model_dump())
     db.add(nueva_mp)
@@ -263,7 +281,7 @@ def crear_materia_prima(
 def registrar_produccion(
     lote_in: schemas.LoteProduccionCreate,
     db: Session = Depends(get_db),
-    usuario_actual: models.Usuario = Depends(get_usuario_actual)
+    usuario_actual: models.Usuario = Depends(require_roles(models.RolEnum.PANADERO, models.RolEnum.ADMIN, models.RolEnum.ENCARGADA))
 ):
     # Buscar producto
     producto = db.query(models.Producto).filter(models.Producto.id == lote_in.producto_id).first()
@@ -287,9 +305,9 @@ def registrar_produccion(
 
 @app.post("/recetas/", status_code=status.HTTP_201_CREATED)
 def crear_receta_insumo(
-    receta_in: schemas.RecetaInsumoCreate, 
+    receta_in: schemas.RecetaInsumoCreate,
     db: Session = Depends(get_db),
-    usuario_actual: models.Usuario = Depends(get_usuario_actual)
+    usuario_actual: models.Usuario = Depends(require_roles(models.RolEnum.ADMIN, models.RolEnum.ENCARGADA))
 ):
     producto = db.query(models.Producto).filter(models.Producto.id == receta_in.producto_id).first()
     if not producto:
@@ -307,9 +325,9 @@ def crear_receta_insumo(
 
 @app.post("/produccion/lote", status_code=status.HTTP_201_CREATED)
 def registrar_lote(
-    lote_in: schemas.LoteProduccionCreate, 
+    lote_in: schemas.LoteProduccionCreate,
     db: Session = Depends(get_db),
-    usuario_actual: models.Usuario = Depends(get_usuario_actual)
+    usuario_actual: models.Usuario = Depends(require_roles(models.RolEnum.PANADERO, models.RolEnum.ADMIN, models.RolEnum.ENCARGADA))
 ):
     producto = db.query(models.Producto).filter(models.Producto.id == lote_in.producto_id).first()
     if not producto:
@@ -352,29 +370,57 @@ def registrar_lote(
 
 @app.post("/produccion/merma", status_code=status.HTTP_201_CREATED)
 def registrar_merma(
-    merma_in: schemas.MermaCreate, 
+    merma_in: schemas.MermaCreate,
     db: Session = Depends(get_db),
-    usuario_actual: models.Usuario = Depends(get_usuario_actual)
+    usuario_actual: models.Usuario = Depends(require_roles(models.RolEnum.PANADERO, models.RolEnum.ADMIN, models.RolEnum.ENCARGADA))
 ):
     producto = db.query(models.Producto).filter(models.Producto.id == merma_in.producto_id).first()
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado.")
-        
+
     if merma_in.cantidad_perdida <= 0:
         raise HTTPException(status_code=400, detail="La cantidad perdida debe ser mayor a cero.")
-        
+
     if producto.stock_mostrador < merma_in.cantidad_perdida:
          raise HTTPException(
-             status_code=400, 
+             status_code=400,
              detail=f"No puedes registrar una merma mayor al stock actual. Disponible: {producto.stock_mostrador}"
          )
-        
+
     merma_data = merma_in.model_dump()
     merma_data["usuario_id"] = usuario_actual.id
     nueva_merma = models.Merma(**merma_data)
     db.add(nueva_merma)
-    
+
     producto.stock_mostrador -= merma_in.cantidad_perdida
     db.commit()
     return {"mensaje": "Merma registrada. Stock descontado exitosamente."}
+
+
+@app.get("/metricas/dashboard")
+def obtener_metricas_dashboard(
+    db: Session = Depends(get_db),
+    _: models.Usuario = Depends(require_roles(models.RolEnum.ADMIN, models.RolEnum.ENCARGADA))
+):
+    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    ingresos_hoy = db.query(func.sum(models.Venta.monto)).join(
+        models.Turno, models.Venta.turno_id == models.Turno.id
+    ).filter(
+        models.Turno.fecha_apertura >= today_start
+    ).scalar() or 0.0
+
+    mermas_hoy = db.query(func.sum(models.Merma.cantidad_perdida)).filter(
+        models.Merma.fecha_hora >= today_start
+    ).scalar() or 0
+
+    turnos_activos = db.query(func.count(models.Turno.id)).filter(
+        models.Turno.estado == models.EstadoTurnoEnum.ABIERTO
+    ).scalar() or 0
+
+    return {
+        "ingresos_hoy": ingresos_hoy,
+        "mermas_hoy": mermas_hoy,
+        "turnos_activos": turnos_activos
+    }
 

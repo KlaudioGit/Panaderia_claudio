@@ -1,5 +1,6 @@
 import enum
 from datetime import datetime, timezone
+from typing import Optional
 from sqlalchemy import Integer, String, Float, ForeignKey, DateTime, Enum as SQLAlchemyEnum
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from database import Base
@@ -14,6 +15,10 @@ class RolEnum(str, enum.Enum):
 class EstadoTurnoEnum(str, enum.Enum):
     ABIERTO = "Abierto"
     CERRADO = "Cerrado"
+
+class MetodoPagoEnum(str, enum.Enum):
+    EFECTIVO = "efectivo"
+    TRANSFERENCIA = "transferencia"
 
 # --- Modelos (Tablas de BD) ---
 class Usuario(Base):
@@ -47,6 +52,7 @@ class Venta(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     turno_id: Mapped[int] = mapped_column(ForeignKey("turnos.id"), nullable=False)
     monto: Mapped[float] = mapped_column(Float, nullable=False)
+    metodo_pago: Mapped[Optional[MetodoPagoEnum]] = mapped_column(SQLAlchemyEnum(MetodoPagoEnum), nullable=True)
 
     turno = relationship("Turno", back_populates="ventas")
     detalles = relationship("DetalleVenta", back_populates="venta")
